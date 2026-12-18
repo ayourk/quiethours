@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
+  <!-- Quiet Hours: a bell under a crescent moon, struck through -->
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#2b3f73"/>
+      <stop offset="1" stop-color="#121a33"/>
+    </linearGradient>
+  </defs>
+  <circle cx="128" cy="128" r="124" fill="url(#bg)"/>
+  <path d="M188 52a44 44 0 1 0 22 70a36 36 0 1 1-22-70z" fill="#f2d16b"/>
+  <path d="M128 70c-26 0-44 20-44 46v34l-14 18h116l-14-18v-34c0-26-18-46-44-46z" fill="#e8ecf5"/>
+  <path d="M112 176a16 16 0 0 0 32 0z" fill="#e8ecf5"/>
+  <line x1="66" y1="196" x2="190" y2="64" stroke="#ff5a5f" stroke-width="16" stroke-linecap="round"/>
+</svg>

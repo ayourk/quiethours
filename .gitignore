@@ -1,0 +1,10 @@
+# Builds happen outside the repository (../rpms); keep stray build output and editor files out of it.
+*.rpm
+*.tar.gz
+*.qmlc
+*.jsc
+*~
+*.swp
+*.orig
+*.rej
+.directory

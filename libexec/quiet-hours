@@ -1,0 +1,135 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-only
+# Quiet Hours backend: switch the sound profile on a weekly schedule.
+#   quiet-hours [apply]   set Silent or General for this moment (does nothing while quiet hours are off)
+#   quiet-hours schedule  rebuild the timed events from the settings, then apply
+#   quiet-hours changed   the same as schedule, but only when the settings differ from the ones last scheduled
+#                         (run by quiethours-settings.path whenever any app changes a dconf setting)
+#   quiet-hours status    print "quiet" or "normal" for this moment, and the settings
+# Settings (dconf, written by the app): /apps/quiethours/{enabled,start,end,days,alerts}
+#   enabled true|false, start/end minutes after midnight (-1 = not set), days "1234567" (1 = Monday) on which quiet
+#   hours start ("" = none). Nothing is scheduled until both times and at least one day are set,
+#   alerts true|false: emergency alerts follow Silent (the ngfd rule is in place only while this is true).
+# The defaults below must match qml/quiethours.qml.
+# The switches are timed events (APPLICATION=quiethours): timed wakes the phone for them, so a switch
+# is on time even when the phone is asleep. timed keeps them across reboots.
+K=/apps/quiethours
+SELF=/usr/libexec/quiethours/quiet-hours
+APP=quiethours
+: "${DBUS_SESSION_BUS_ADDRESS:=unix:path=/run/user/$(id -u)/dbus/user_bus_socket}"
+export DBUS_SESSION_BUS_ADDRESS
+
+get() {
+    v=$(dconf read "$K/$1" 2>/dev/null | tr -d "'")
+    if [ -n "$v" ]; then echo "$v"; else echo "$2"; fi
+}
+enabled=$(get enabled false)
+start=$(get start -1)
+end=$(get end -1)
+days=$(get days "")
+alerts=$(get alerts false)
+
+# ngfd reads /usr/share/ngfd/events.d/quiethours-cellbroadcast.ini, a link (from the package) to this file. It and
+# the stamp below live in ~/.local/state/quiethours, outside what the sandboxed app may write (Sailjail gives the app
+# ~/.local/share/quiethours, ~/.config/quiethours and ~/.cache/quiethours).
+RULE_SRC=/usr/share/quiethours/ngfd/quiethours-cellbroadcast.ini
+RULE=$HOME/.local/state/quiethours/quiethours-cellbroadcast.ini
+# The settings last scheduled, so a change to another app's dconf setting does nothing here (above all, it must not
+# undo a profile chosen by hand with Ring now / Silence now).
+STAMP=$HOME/.local/state/quiethours/scheduled
+settings="enabled=$enabled start=$start end=$end days=$days alerts=$alerts"
+
+has_day() { case "$days" in *"$1"*) return 0;; esac; return 1; }
+
+# Both times and at least one day chosen
+is_set() { [ "$start" -ge 0 ] && [ "$end" -ge 0 ] && [ "$start" -ne "$end" ] && [ -n "$days" ]; }
+
+is_quiet() {
+    is_set || return 1
+    dow=$(date +%u)
+    h=$(date +%H); m=$(date +%M)
+    t=$(( ${h#0} * 60 + ${m#0} ))
+    prev=$(( (dow + 5) % 7 + 1 ))
+    if [ "$start" -lt "$end" ]; then
+        has_day "$dow" && [ "$t" -ge "$start" ] && [ "$t" -lt "$end" ]
+    elif [ "$start" -gt "$end" ]; then          # overnight, e.g. 22:00-07:00
+        { has_day "$dow" && [ "$t" -ge "$start" ]; } || { has_day "$prev" && [ "$t" -lt "$end" ]; }
+    else
+        return 1
+    fi
+}
+
+# Put the alert rule in place or take it away, as the setting says; restart ngfd (it reads rules only at start)
+# when that changed anything.
+sync_alerts() {
+    if [ "$alerts" = true ]; then
+        cmp -s "$RULE_SRC" "$RULE" && return 0
+        mkdir -p "${RULE%/*}" && cp "$RULE_SRC" "$RULE.tmp" && mv -f "$RULE.tmp" "$RULE" || return 1
+    else
+        [ -e "$RULE" ] || return 0
+        rm -f "$RULE"
+    fi
+    systemctl --user try-restart ngfd.service
+}
+
+set_profile() {
+    dbus-send --session --type=method_call --dest=com.nokia.profiled /com/nokia/profiled \
+        com.nokia.profiled.set_profile string:"$1"
+}
+
+wday() { case "$1" in 1) echo Mon;; 2) echo Tue;; 3) echo Wed;; 4) echo Thu;; 5) echo Fri;; 6) echo Sat;; 7) echo Sun;; esac; }
+
+add_event() {   # add_event TITLE MINUTES DAYNUMBERS...
+    title=$1; mins=$2; shift 2
+    [ $# -gt 0 ] || return 0
+    r=""
+    for d in "$@"; do
+        r="$r -r everyMonth;everyDayOfMonth;dayOfWeek=$(wday "$d");hour=$((mins / 60));minute=$((mins % 60))"
+    done
+    # shellcheck disable=SC2086
+    timedclient-qt5 -a "whenDue;runCommand=$SELF@$(id -un)" $r -e "APPLICATION=$APP;TITLE=$title" >/dev/null
+}
+
+case "${1:-apply}" in
+apply)
+    [ "$enabled" = true ] && is_set || exit 0
+    if is_quiet; then set_profile silent; else set_profile general; fi
+    ;;
+schedule)
+    sync_alerts
+    for c in $(timedclient-qt5 -s "APPLICATION=$APP"); do timedclient-qt5 -c "$c" >/dev/null; done
+    if [ "$enabled" != true ]; then
+        # Back to ringing only when quiet hours were just switched off, never at a login while they are off.
+        case "$(cat "$STAMP" 2>/dev/null)" in enabled=true*) set_profile general;; esac
+        mkdir -p "${STAMP%/*}" && echo "$settings" > "$STAMP.tmp" && mv -f "$STAMP.tmp" "$STAMP"
+        exit 0
+    fi
+    starts=""; ends=""
+    for d in 1 2 3 4 5 6 7; do
+        has_day "$d" || continue
+        starts="$starts $d"
+        if [ "$start" -gt "$end" ]; then ends="$ends $(( d % 7 + 1 ))"; else ends="$ends $d"; fi
+    done
+    if is_set; then
+        # shellcheck disable=SC2086
+        add_event "Quiet hours start" "$start" $starts
+        # shellcheck disable=SC2086
+        add_event "Quiet hours end" "$end" $ends
+    fi
+    "$SELF" apply
+    mkdir -p "${STAMP%/*}" && echo "$settings" > "$STAMP.tmp" && mv -f "$STAMP.tmp" "$STAMP"
+    ;;
+changed)
+    [ "$(cat "$STAMP" 2>/dev/null)" = "$settings" ] && exit 0
+    exec "$SELF" schedule
+    ;;
+status)
+    if [ "$enabled" = true ] && is_quiet; then echo quiet; else echo normal; fi
+    echo "$settings"
+    if [ -e "$RULE" ]; then echo "emergency alerts follow Silent"; else echo "emergency alerts: stock"; fi
+    ;;
+*)
+    echo "usage: quiet-hours apply|schedule|changed|status" >&2
+    exit 2
+    ;;
+esac

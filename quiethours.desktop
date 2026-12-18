@@ -1,0 +1,15 @@
+[Desktop Entry]
+Type=Application
+Name=Quiet Hours
+Comment=Silence the phone on a weekly schedule
+Icon=quiethours
+Exec=sailfish-qml quiethours
+X-Nemo-Application-Type=silica-qt5
+
+[X-Sailjail]
+# Sandboxed. The app only reads and writes its own settings (dconf, allowed by the base sandbox) and reads or sets
+# the sound profile (/etc/sailjail/permissions/quiethours.profile). The schedule itself runs outside the app:
+# quiethours-settings.path notices a settings change and starts quiethours-changed.service.
+OrganizationName=net.cabrage
+ApplicationName=quiethours
+Permissions=

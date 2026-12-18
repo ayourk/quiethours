@@ -1,0 +1,11 @@
+[Unit]
+Description=Quiet Hours: watch the settings for changes made in the app
+
+[Path]
+# dconf keeps every app's settings in this one file; quiethours-changed.service acts only when Quiet Hours' own
+# settings differ from the ones last applied.
+PathChanged=%h/.config/dconf/user
+Unit=quiethours-changed.service
+
+[Install]
+WantedBy=post-user-session.target

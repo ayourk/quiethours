@@ -1,0 +1,6 @@
+[Unit]
+Description=Quiet Hours: rebuild the schedule if its settings changed
+
+[Service]
+Type=oneshot
+ExecStart=/usr/libexec/quiethours/quiet-hours changed

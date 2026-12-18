@@ -1,0 +1,9 @@
+[Unit]
+Description=Quiet Hours: rebuild the timed schedule and apply the sound profile
+
+[Service]
+Type=oneshot
+ExecStart=/usr/libexec/quiethours/quiet-hours schedule
+
+[Install]
+WantedBy=post-user-session.target
